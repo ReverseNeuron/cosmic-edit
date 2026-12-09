@@ -1,0 +1,137 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    tags:
+      - "v*"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  build:
+    name: Build Linux AMD64
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            debhelper \
+            dpkg-dev \
+            fakeroot \
+            git \
+            just \
+            libglib2.0-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            pkg-config \
+            rust-all
+
+      - name: Install Rust toolchain
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install 1.95 \
+            --profile minimal \
+            --component clippy \
+            --component rustfmt
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+
+          CARGO_VERSION=$(python3 -c \
+            'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+
+          DEB_VERSION=$(dpkg-parsechangelog -S Version)
+
+          echo "Release: $VERSION"
+          echo "Cargo:   $CARGO_VERSION"
+          echo "Debian:  $DEB_VERSION"
+
+          test "$VERSION" = "$CARGO_VERSION"
+          test "$VERSION" = "$DEB_VERSION"
+
+      - name: Build Debian package
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          dpkg-buildpackage -b -us -uc
+
+      - name: Prepare release files
+        run: |
+          mkdir -p dist
+
+          shopt -s nullglob
+          DEBS=(../cosmic-edit_*_amd64.deb)
+
+          if [ ${#DEBS[@]} -eq 0 ]; then
+            echo "No Debian package was generated!"
+            exit 1
+          fi
+
+          cp "${DEBS[@]}" dist/
+
+          cd dist
+          sha256sum *.deb > SHA256SUMS
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosmic-edit-linux-amd64
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: cosmic-edit-linux-amd64
+          path: dist/
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/* --clobber
+          else
+            gh release create "$TAG_NAME" \
+              dist/* \
+              --title "COSMIC Edit $TAG_NAME" \
+              --generate-notes \
+              --verify-tag
+          fi
