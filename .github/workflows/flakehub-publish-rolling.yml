@@ -1,19 +1,12 @@
-name: "Publish every Git push to master to FlakeHub"
+name: "FlakeHub Publishing (Disabled)"
+
 on:
-  push:
-    branches:
-      - "master"
+  workflow_dispatch:
+
 jobs:
-  flakehub-publish:
-    runs-on: "ubuntu-latest"
-    permissions:
-      id-token: "write"
-      contents: "read"
+  disabled:
+    runs-on: ubuntu-latest
+
     steps:
-      - uses: "actions/checkout@v3"
-      - uses: "DeterminateSystems/nix-installer-action@main"
-      - uses: "DeterminateSystems/flakehub-push@main"
-        with:
-          name: "pop-os/cosmic-edit"
-          rolling: true
-          visibility: "public"
+      - name: FlakeHub disabled
+        run: echo "FlakeHub publishing is disabled in this fork."
